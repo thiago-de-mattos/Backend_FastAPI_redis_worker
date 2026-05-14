@@ -1,0 +1,53 @@
+version: "3.9"
+ 
+networks:
+  app-net:          # rede compartilhada entre os 3 serviços
+    driver: bridge
+ 
+services:
+ 
+  # ── SERVIÇO 1: Redis ─────────────────────────────────────────
+  redis:
+    image: redis:7-alpine          # imagem oficial, versão leve (alpine)
+    container_name: redis
+    ports:
+      - "6379:6379"                # expõe a porta para a máquina host (opcional, útil para debug)
+    networks:
+      - app-net
+    healthcheck:                   # garante que o Redis está pronto antes dos outros subirem
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+ 
+  # ── SERVIÇO 2: API (FastAPI) ──────────────────────────────────
+  api:
+    build: ./api                   # usa o Dockerfile dentro da pasta /api
+    container_name: api
+    ports:
+      - "8000:8000"                # acesso via http://localhost:8000
+    environment:
+      REDIS_HOST: redis            # nome do serviço = hostname dentro da rede
+      REDIS_PORT: 6379
+    depends_on:
+      redis:
+        condition: service_healthy # só sobe depois do Redis estar saudável
+    networks:
+      - app-net
+    volumes:
+      - ./api:/app                 # hot-reload: mudanças no código refletem sem rebuild
+ 
+  # ── SERVIÇO 3: Worker (consumidor de fila) ────────────────────
+  worker:
+    build: ./worker
+    container_name: worker
+    environment:
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - app-net
+    volumes:
+      - ./worker:/app
